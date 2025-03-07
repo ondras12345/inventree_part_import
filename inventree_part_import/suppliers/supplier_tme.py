@@ -213,7 +213,21 @@ class TMEApi:
         if result := self._api_call("Products/GetPricesAndStocks", data):
             result_data = result.json()["Data"]
             assert result_data["Currency"] == self.currency
-            assert result_data["PriceType"] == ("NET" if self.net_prices else "GROSS")
+
+            match (result_data["PriceType"], ("NET" if self.net_prices else "GROSS")):
+                case ("NET", "GROSS"):
+                    price_calc = lambda price, vat_rate: price*vat_rate
+                case ("GROSS", "NET"):
+                    price_calc = lambda price, vat_rate: price/vat_rate
+                case ("NET", "NET") | ("GROSS", "GROSS"):
+                    price_calc = lambda price, vat_rate: price
+                case other:
+                    raise ValueError(f"failed to convert price from {other[0]} to {other[1]}")
+            for product in result_data["ProductList"]:
+                vat_rate = 1 + 0.01 * product["VatRate"]
+                for price in product["PriceList"]:
+                    price["PriceValue"] = price_calc(price["PriceValue"], vat_rate)
+
             return result_data["ProductList"]
         return []
 
