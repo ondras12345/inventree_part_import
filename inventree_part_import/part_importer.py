@@ -355,21 +355,36 @@ class PartImporter:
 
         existing_parameters = {
             parameter.template_detail["name"]: parameter
-            for parameter in Parameter.list(self.api, part=part.pk)
+            for parameter in Parameter.list(self.api, model_type="part.part", model_id=part.pk)
         }
+        assert all(p.model_id == part.pk for p in existing_parameters.values())
+
+        allowed_parameters = set(category.parameters)
+
+        # Include parameters configured on ancestor categories.
+        # InvenTree API >= 429 handles template inheritance itself,
+        # but the importer's local category list may omit inherited ones.
+        if self.api.api_version >= 429:
+            for configured_category in self.category_map.values():
+                parent_path = configured_category.path
+                if (
+                    len(parent_path) < len(category.path)
+                    and category.path[:len(parent_path)] == parent_path
+                ):
+                    allowed_parameters.update(configured_category.parameters)
 
         matched_parameters: dict[str, str] = {}
         for api_part_parameter, value in api_part.parameters.items():
             for parameter in self.parameter_map.get(api_part_parameter.lower(), []):
                 name = parameter.name
-                if name in category.parameters and name not in matched_parameters:
+                if name in allowed_parameters and name not in matched_parameters:
                     matched_parameters[name] = value
 
         already_set_parameters = {
             name for name, parameter in existing_parameters.items() if parameter.data
         }
         unassigned_parameters = (
-            set(category.parameters) - set(matched_parameters) - already_set_parameters
+            allowed_parameters - set(matched_parameters) - already_set_parameters
         )
 
         if unassigned_parameters and self.interactive:
@@ -479,7 +494,7 @@ def create_parameter(
 ):
     try:
         Parameter.create(
-            inventree_api, {"part": part.pk, "template": parameter_template.pk, "data": value}
+            inventree_api, {"model_type": "part.part", "model_id": part.pk, "template": parameter_template.pk, "data": value}
         )
     except HTTPError as e:
         msg = e.args[0]["body"]
